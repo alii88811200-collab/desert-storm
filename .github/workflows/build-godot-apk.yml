@@ -1,0 +1,107 @@
+name: Build Android APK (Godot 4.3 - Free No License)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-apk:
+    name: Build Operation Desert Storm APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack Godot ZIP if uploaded from phone
+        run: |
+          if [ ! -f "project.godot" ]; then
+            for ZIP_FILE in *.zip; do
+              [ -f "$ZIP_FILE" ] || continue
+              if unzip -l "$ZIP_FILE" | grep -q "project.godot"; then
+                echo "Extracting Godot project from $ZIP_FILE..."
+                rm -rf _unpacked
+                unzip -o "$ZIP_FILE" -d _unpacked
+                if [ -d "_unpacked/OperationDesertStorm_Godot" ]; then
+                  cp -rn _unpacked/OperationDesertStorm_Godot/. .
+                elif [ -f "_unpacked/project.godot" ]; then
+                  cp -rn _unpacked/. .
+                fi
+                rm -rf _unpacked
+                break
+              fi
+            done
+          fi
+          ls -la
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools & Create Debug Keystore
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "build-tools;34.0.0" "platforms;android-34" >/dev/null
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkey -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Install Godot 4.3 and Export Templates
+        run: |
+          set -euo pipefail
+          GODOT_VER="4.3-stable"
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_linux.x86_64.zip" -O /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot_bin
+          sudo mv "/tmp/godot_bin/Godot_v${GODOT_VER}_linux.x86_64" /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_export_templates.tpz" -O /tmp/templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          unzip -q /tmp/templates.tpz -d /tmp/godot_tpl
+          mv /tmp/godot_tpl/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          rm -rf /tmp/godot.zip /tmp/godot_bin /tmp/templates.tpz /tmp/godot_tpl
+
+      - name: Configure Godot Android Settings
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/debug_keystore = "${HOME}/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Verify project.godot exists
+        run: |
+          if [ ! -f "project.godot" ]; then
+            echo "ERROR: project.godot not found. Upload OperationDesertStorm_Godot_Stage1.zip to this repository."
+            exit 1
+          fi
+
+      - name: Export Android ARM64 APK
+        run: |
+          mkdir -p build
+          godot --headless --path . --quit || true
+          godot --headless --path . --verbose --export-debug "Android" build/OperationDesertStorm_Stage1_ARM64.apk
+          ls -lh build/OperationDesertStorm_Stage1_ARM64.apk
+
+      - name: Upload Installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OperationDesertStorm_Stage1_ARM64_APK
+          path: build/OperationDesertStorm_Stage1_ARM64.apk
+          if-no-files-found: error
