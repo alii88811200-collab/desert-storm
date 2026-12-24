@@ -1,0 +1,57 @@
+name: 2. Build Android APK (ARM64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-android-apk:
+    name: Build Operation Desert Storm APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Unpack ZIP if uploaded directly from phone
+        run: |
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found $ZIP_FILE — extracting project files..."
+            unzip -o "$ZIP_FILE" -d _unpacked
+            cp -rn _unpacked/OperationDesertStorm_Unity/. .
+            rm -rf _unpacked
+            echo "Extraction complete:"
+            ls -la
+          fi
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-2022.3.44f1-${{ hashFiles('Packages/manifest.json') }}
+          restore-keys: |
+            Library-Android-2022.3.44f1-
+
+      - name: Build Stage 1 Android ARM64 APK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: 2022.3.44f1
+          targetPlatform: Android
+          androidAppBundle: false
+          androidExportType: androidPackage
+          buildMethod: DesertStorm.EditorTools.AndroidBuildPipeline.BuildStage1ApkCLI
+
+      - name: Upload Installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OperationDesertStorm_Stage1_ARM64_APK
+          path: Builds/Android/*.apk
+          if-no-files-found: error
